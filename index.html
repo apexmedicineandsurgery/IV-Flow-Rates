@@ -1,0 +1,511 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>IV Access & Flow Rate Simulator</title>
+<style>
+  :root{
+    --bg:#0f1220; --panel:#161a2e; --muted:#8b90a7; --text:#e8eaf3;
+    --accent:#6ea8ff; --red:#e54646; --blue:#5bc0ff; --warn:#ffcc00;
+  }
+  html,body{margin:0;height:100%;background:var(--bg);color:var(--text);font-family:Inter,system-ui,Segoe UI,Roboto,Helvetica,Arial,sans-serif}
+  .app{
+    display:grid; gap:20px; padding:20px; max-width:1200px; margin:0 auto;
+    grid-template-columns: 1fr 1fr;
+    grid-template-areas:
+      "controls poise"
+      "bag      bench";
+  }
+  @media (max-width: 900px){
+    .app{
+      grid-template-columns: 1fr;
+      grid-template-areas:
+        "controls"
+        "bag"
+        "poise"
+        "bench";
+    }
+  }
+  .card{background:var(--panel); border:1px solid #222742; border-radius:12px; padding:16px}
+  h2,h3{margin:0 0 12px}
+  h2{font-size:1.25rem} h3{font-size:1.05rem; color:var(--muted)}
+  label{font-size:0.9rem; color:var(--muted)}
+  select,input[type="number"]{width:100%; padding:10px; border-radius:8px; border:1px solid #2a2f52; background:#0e1230; color:var(--text)}
+  .row{display:flex; gap:10px; align-items:center; flex-wrap:wrap}
+  .chip{background:#0b102b; border:1px solid #2a2f52; padding:6px 10px; border-radius:20px; font-size:0.85rem}
+  .btn{background:#0b102b; border:1px solid #2a2f52; color:var(--text); padding:10px 14px; border-radius:8px; cursor:pointer}
+  .btn.primary{background:linear-gradient(180deg,#1a3a82,#142b61); border-color:#22418f}
+  .btn:disabled{opacity:.5; cursor:not-allowed}
+  .warn{color:var(--warn)}
+
+  /* Controls */
+  .controls{grid-area:controls; display:grid; gap:16px}
+  .grid-3{display:grid; gap:12px; grid-template-columns:repeat(3,1fr)}
+  @media (max-width: 600px){ .grid-3{grid-template-columns:1fr} }
+  .out{display:grid; grid-template-columns:repeat(4,1fr); gap:10px}
+  @media (max-width: 700px){ .out{grid-template-columns:repeat(2,1fr)} }
+  .metric{background:#0b102b; border:1px solid #2a2f52; padding:10px; border-radius:8px}
+  .metric .k{font-size:0.75rem; color:var(--muted)}
+  .metric .v{font-size:1.15rem; margin-top:4px}
+
+  /* Bag */
+  .bagCard{grid-area:bag; display:flex; flex-direction:column; align-items:center; gap:12px}
+  .bag{position:relative; width:200px; height:300px; background:#0b102b; border:2px solid #2a2f52; border-radius:12px; overflow:hidden}
+  .bag .fill{position:absolute; bottom:0; left:0; right:0; height:100%; background:var(--blue); transition:height .2s}
+  .bag.crystalloid .fill{background:linear-gradient(180deg,#79d7ff,#2aa4e7)}
+  .bag.prbc .fill{background:linear-gradient(180deg,#ff6b6b,#c62626)}
+  .bag .gridlines{position:absolute; inset:0; background-image:linear-gradient(to top, rgba(255,255,255,.06) 1px, transparent 1px); background-size:100% 20px}
+
+  /* Poiseuille reference */
+  .poise{grid-area:poise}
+  .formula{font-family:ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; background:#0b102b; border:1px solid #2a2f52; padding:10px; border-radius:8px; margin-bottom:8px}
+  .defs{display:grid; gap:8px}
+  .def{display:flex; gap:8px; align-items:flex-start; background:#0b102b; border:1px solid #2a2f52; padding:8px 10px; border-radius:8px}
+  .tag{min-width:40px; text-align:center; font-weight:600; color:#c7d3ff; background:#12163a; border:1px solid #2a2f52; padding:2px 6px; border-radius:6px}
+
+  /* Benchmarks */
+  .bench{grid-area:bench}
+  details{background:#0b102b; border:1px solid #2a2f52; border-radius:10px; padding:10px}
+  details summary{cursor:pointer; font-weight:600}
+  table{width:100%; border-collapse:collapse; font-size:.9rem; margin-top:8px}
+  th,td{border:1px solid #2a2f52; padding:8px; text-align:right}
+  th{background:#12173a; color:#cfd6ff}
+  th:first-child, td:first-child{text-align:left}
+</style>
+</head>
+<body>
+  <div class="app">
+    <!-- Controls -->
+    <div class="controls card">
+      <h2>IV Access & Flow Rate Simulator</h2>
+
+      <div class="grid-3">
+        <div>
+          <label for="device">Device</label>
+          <select id="device"></select>
+        </div>
+        <div>
+          <label for="fluid">Fluid</label>
+          <select id="fluid">
+            <option value="crystalloid">Crystalloid</option>
+            <option value="blood">Packed RBC</option>
+          </select>
+        </div>
+        <div>
+          <label for="delivery">Delivery</label>
+          <select id="delivery">
+            <option value="gravity">Gravity</option>
+            <option value="pressure">Pressure Bag (~300 mmHg)</option>
+            <option value="rapid">Rapid Infuser</option>
+          </select>
+        </div>
+      </div>
+
+      <div class="grid-3">
+        <div class="row"><input type="checkbox" id="ext" /><label for="ext">Extension tubing</label></div>
+        <div class="row"><input type="checkbox" id="warm" /><label for="warm">Fluid warmer</label></div>
+        <div>
+          <label for="volume">Bag volume (mL)</label>
+          <input id="volume" type="number" value="1000" min="50" step="50" />
+        </div>
+      </div>
+
+      <div class="out">
+        <div class="metric">
+  	<div class="k">Flow rate</div>
+  	<div class="v">
+    	<span title="Educational estimate only — not for clinical decision-making">
+     	 <span id="rate">—</span>
+    	</span>
+  	</div>
+	</div>
+        <div class="metric"><div class="k">ETA to empty</div><div id="eta" class="v">—</div></div>
+        <div class="metric"><div class="k">Elapsed</div><div id="elapsed" class="v">00:00</div></div>
+        <div class="metric"><div class="k">% complete</div><div id="pct" class="v">0%</div></div>
+      </div>
+
+      <div class="row" style="justify-content:space-between">
+        <div class="row">
+          <button id="startPause" class="btn primary">Start</button>
+          <button id="reset" class="btn">Reset</button>
+        </div>
+        <span id="comboWarn" class="chip warn" style="display:none">Selected combo not supported</span>
+      </div>
+    </div>
+
+    <!-- Bag -->
+    <div class="bagCard card">
+      <h3>Bag</h3>
+      <div id="bag" class="bag crystalloid">
+        <div id="bagFill" class="fill" style="height:100%"></div>
+        <div class="gridlines"></div>
+      </div>
+      <div class="row" style="justify-content:center; gap:8px; flex-wrap:wrap">
+        <span class="chip"><strong>Fluid:</strong> <span id="fluidChip">Crystalloid</span></span>
+        <span class="chip"><strong>Remaining:</strong> <span id="remainChip">1000 mL</span></span>
+      </div>
+    </div>
+
+    <!-- Poiseuille reference -->
+    <div class="poise card">
+      <h3>Poiseuille’s law reference</h3>
+      <div class="formula">Q = (π · r^4 · ΔP) / (8 · μ · L)</div>
+      <div class="defs">
+        <div class="def"><span class="tag">r</span><span>Internal radius proxy via device gauge/bore. Flow scales with r^4 (large‑bore >> small‑bore).</span></div>
+        <div class="def"><span class="tag">ΔP</span><span>Pressure gradient from delivery method (gravity vs pressure bag vs rapid infuser).</span></div>
+        <div class="def"><span class="tag">μ</span><span>Viscosity of fluid (PRBC more viscous than crystalloids).</span></div>
+        <div class="def"><span class="tag">L</span><span>Effective circuit length/connectors; extension tubing increases L and reduces flow.</span></div>
+      </div>
+    </div>
+
+    <!-- Benchmarks -->
+    <div class="bench card">
+      <details open>
+        <summary>Flow rate benchmarks (mL/min)</summary>
+        <div id="benchTables"></div>
+      </details>
+    </div>
+  </div>
+
+<script>
+/* ---------------------------
+   Configuration
+---------------------------- */
+const RATES = {
+  "14G PIV": {
+    gravity:  { crystalloid: 275, blood: 185 },
+    pressure: { crystalloid: 450, blood: 325 },
+    rapid:    { crystalloid: 700, blood: 600 }
+  },
+  "16G PIV": {
+    gravity:  { crystalloid: 185, blood: 135 },
+    pressure: { crystalloid: 325, blood: 240 },
+    rapid:    { crystalloid: 600, blood: 500 }
+  },
+  "18G PIV": {
+    gravity:  { crystalloid: 95,  blood: 70 },
+    pressure: { crystalloid: 165, blood: 125 },
+    rapid:    { crystalloid: 325, blood: 275 }
+  },
+  "20G PIV": {
+    gravity:  { crystalloid: 60,  blood: 45 },
+    pressure: { crystalloid: 100, blood: 75 },
+    rapid:    { crystalloid: 160, blood: 125 }
+  },
+  "22G PIV": {
+    gravity:  { crystalloid: 32.5, blood: 22.5 },
+    pressure: { crystalloid: 50,   blood: 35 },
+    rapid:    { crystalloid: 70,   blood: 60 }
+  },
+  "Central Line (8.5Fr Cordis)": {
+    gravity:  { crystalloid: 200, blood: 160 },
+    pressure: { crystalloid: 550, blood: 475 },
+    rapid:    { crystalloid: 950, blood: 800 }
+  },
+  "Triple Lumen CVC (all ports)": {
+    gravity:  { crystalloid: 135, blood: 110 },
+    pressure: { crystalloid: 300, blood: 250 },
+    rapid:    { crystalloid: 500, blood: 425 }
+  },
+  "Intraosseous (EZ-IO Tibia)": {
+    gravity:  { crystalloid: 31,  blood: 25 },
+    pressure: { crystalloid: 65,  blood: 55 },
+    rapid:    { crystalloid: null, blood: null }
+  },
+  "Intraosseous (FASTR Sternal)": {
+    gravity:  { crystalloid: 56.5, blood: 50 },
+    pressure: { crystalloid: 106,  blood: 95 },
+    rapid:    { crystalloid: null, blood: null }
+  }
+};
+
+const ADJUST = {
+  extensionFactor: 0.85, // -15%
+  warmerFactor: 1.08,    // +8%
+};
+
+/* ---------------------------
+   DOM
+---------------------------- */
+const EL = {
+  device: document.getElementById('device'),
+  fluid: document.getElementById('fluid'),
+  delivery: document.getElementById('delivery'),
+  ext: document.getElementById('ext'),
+  warm: document.getElementById('warm'),
+  volume: document.getElementById('volume'),
+  rate: document.getElementById('rate'),
+  eta: document.getElementById('eta'),
+  elapsed: document.getElementById('elapsed'),
+  pct: document.getElementById('pct'),
+  startPause: document.getElementById('startPause'),
+  reset: document.getElementById('reset'),
+  bag: document.getElementById('bag'),
+  bagFill: document.getElementById('bagFill'),
+  fluidChip: document.getElementById('fluidChip'),
+  remainChip: document.getElementById('remainChip'),
+  comboWarn: document.getElementById('comboWarn'),
+  benchTables: document.getElementById('benchTables'),
+};
+
+/* ---------------------------
+   State
+---------------------------- */
+let state = {
+  running: false,
+  lastTs: null,
+  elapsedMs: 0,
+  startVol: 1000,
+  remaining: 1000,
+};
+
+/* ---------------------------
+   Init
+---------------------------- */
+document.addEventListener('DOMContentLoaded', init);
+
+function init(){
+  // Populate device options
+  Object.keys(RATES).forEach(name=>{
+    const opt = document.createElement('option');
+    opt.value = name; opt.textContent = name;
+    EL.device.appendChild(opt);
+  });
+
+  // Defaults
+  EL.device.value = '16G PIV';
+  EL.fluid.value = 'crystalloid';
+  EL.delivery.value = 'gravity';
+  state.startVol = +EL.volume.value || 1000;
+  state.remaining = state.startVol;
+
+  // Listeners
+  [EL.device, EL.fluid, EL.delivery, EL.ext, EL.warm, EL.volume].forEach(el => el.addEventListener('input', onSettings));
+  EL.startPause.addEventListener('click', onStartPause);
+  EL.reset.addEventListener('click', onReset);
+  EL.fluid.addEventListener('change', () => {
+  if (EL.fluid.value === 'blood') {
+    EL.volume.value = 500;
+  } else {
+    EL.volume.value = 1000;
+  }
+  // If sim is not running, update state immediately
+  if (!state.running) {
+    state.startVol = +EL.volume.value;
+    state.remaining = state.startVol;
+    updateUI();
+  }
+  });
+
+  // Build tables and first paint
+  renderBenchmarks();
+  updateUI();
+}
+
+/* ---------------------------
+   Core logic
+---------------------------- */
+function baseRate(){
+  const d = RATES[EL.device.value];
+  const method = EL.delivery.value; // gravity | pressure | rapid
+  const fluid = EL.fluid.value;     // crystalloid | blood
+  if(!d || !d[method]) return null;
+  const r = d[method][fluid];
+  return r ?? null;
+}
+
+function effectiveRate(){
+  let r = baseRate();
+  if(r == null) return null;
+  if(EL.ext.checked) r *= ADJUST.extensionFactor;
+  if(EL.warm.checked) r *= ADJUST.warmerFactor;
+  return r;
+}
+
+function onSettings(){
+  const v = Math.max(50, +EL.volume.value || 0);
+  if(!state.running){
+    state.startVol = v;
+    state.remaining = Math.min(state.remaining, v);
+    if(state.remaining === 0 || !isFinite(state.remaining)) state.remaining = v;
+  }
+  updateUI();
+}
+
+function onStartPause(){
+  if(state.running){
+    state.running = false;
+    state.lastTs = null;
+    EL.startPause.textContent = 'Start';
+  }else{
+    if(baseRate() == null){
+      flashWarn();
+      updateUI();
+      return;
+    }
+    state.running = true;
+    state.lastTs = performance.now();
+    EL.startPause.textContent = 'Pause';
+    requestAnimationFrame(raf);
+  }
+  updateUI();
+}
+
+function onReset(){
+  state.running = false;
+  state.lastTs = null;
+  state.elapsedMs = 0;
+  state.startVol = +EL.volume.value || 1000;
+  state.remaining = state.startVol;
+  EL.startPause.textContent = 'Start';
+  updateUI();
+}
+
+function raf(ts){
+  if(!state.running) return;
+  if(!state.lastTs) state.lastTs = ts || performance.now();
+  const now = ts || performance.now();
+  const dt = (now - state.lastTs) / 1000; // seconds
+  state.lastTs = now;
+
+  const rate = effectiveRate(); // mL/min
+  if(rate == null || rate <= 0){
+    state.running = false;
+    EL.startPause.textContent = 'Start';
+    updateUI();
+    return;
+  }
+
+  const dV = (rate/60) * dt; // mL decrement
+  state.remaining = Math.max(0, state.remaining - dV);
+  state.elapsedMs += dt * 1000;
+
+  if(state.remaining <= 0){
+    state.running = false;
+    EL.startPause.textContent = 'Start';
+  }
+
+  updateUI();
+  requestAnimationFrame(raf);
+}
+
+/* ---------------------------
+   UI
+---------------------------- */
+function mmss(ms){
+  const s = Math.floor(ms/1000);
+  const m = Math.floor(s/60);
+  return `${String(m).padStart(2,'0')}:${String(s%60).padStart(2,'0')}`;
+}
+
+function etaString(rate){
+  if(rate == null || rate <= 0) return '—';
+  const totalSec = Math.round((state.remaining / rate) * 60);
+  const m = Math.floor(totalSec/60);
+  const s = totalSec % 60;
+  return `${m}m ${String(s).padStart(2,'0')}s`;
+}
+
+function pctComplete(){
+  const done = state.startVol - state.remaining;
+  const pct = state.startVol > 0 ? (done / state.startVol) * 100 : 0;
+  return Math.max(0, Math.min(100, pct));
+}
+
+function updateBag(){
+  const pctRem = state.startVol > 0 ? (state.remaining / state.startVol) * 100 : 0;
+  EL.bagFill.style.height = `${pctRem}%`;
+  const isBlood = EL.fluid.value === 'blood';
+  EL.bag.classList.toggle('prbc', isBlood);
+  EL.bag.classList.toggle('crystalloid', !isBlood);
+  EL.fluidChip.textContent = isBlood ? 'Packed RBC' : 'Crystalloid';
+  EL.remainChip.textContent = `${Math.round(state.remaining)} mL`;
+}
+
+function updateOutputs(){
+  const r = effectiveRate();
+  EL.rate.textContent = r == null ? 'N/A' : `${Math.round(r)} mL/min`;
+  EL.eta.textContent = r == null ? '—' : etaString(r);
+  EL.elapsed.textContent = mmss(state.elapsedMs);
+  EL.pct.textContent = `${Math.round(pctComplete())}%`;
+  const unsupported = baseRate() == null;
+  EL.comboWarn.style.display = unsupported ? 'inline-flex' : 'none';
+  EL.startPause.disabled = unsupported && !state.running;
+}
+
+function updateUI(){
+  updateBag();
+  updateOutputs();
+}
+
+/* ---------------------------
+   Benchmarks
+---------------------------- */
+function renderBenchmarks(){
+  const c = EL.benchTables;
+  c.innerHTML = '';
+
+  // Gravity + Pressure
+  const table1 = document.createElement('table');
+  table1.innerHTML = `
+    <thead>
+      <tr>
+        <th>Device</th>
+        <th>Gravity cryst.</th>
+        <th>Gravity blood</th>
+        <th>Pressure cryst.</th>
+        <th>Pressure blood</th>
+      </tr>
+    </thead>
+    <tbody>
+      ${Object.keys(RATES).map(dev=>{
+        const d = RATES[dev];
+        return `<tr>
+          <td>${dev}</td>
+          <td>${val(d.gravity?.crystalloid)}</td>
+          <td>${val(d.gravity?.blood)}</td>
+          <td>${val(d.pressure?.crystalloid)}</td>
+          <td>${val(d.pressure?.blood)}</td>
+        </tr>`;
+      }).join('')}
+    </tbody>`;
+  c.appendChild(table1);
+
+  // Rapid (blood)
+  const table2 = document.createElement('table');
+  table2.style.marginTop = '10px';
+  table2.innerHTML = `
+    <thead>
+      <tr>
+        <th>Device</th>
+        <th>Rapid blood</th>
+      </tr>
+    </thead>
+    <tbody>
+      ${Object.keys(RATES).map(dev=>{
+        const d = RATES[dev];
+        return `<tr>
+          <td>${dev}</td>
+          <td>${val(d.rapid?.blood)}</td>
+        </tr>`;
+      }).join('')}
+    </tbody>`;
+  c.appendChild(table2);
+
+  function val(x){
+    return (x==null || Number.isNaN(x)) ? '—' : Number(x).toFixed(0);
+  }
+}
+
+/* ---------------------------
+   UX niceties
+---------------------------- */
+function flashWarn(){
+  EL.comboWarn.style.display = 'inline-flex';
+  EL.comboWarn.animate([{opacity:0},{opacity:1}], {duration:150,fill:'forwards'});
+  setTimeout(()=> EL.comboWarn.animate([{opacity:1},{opacity:0}], {duration:350,fill:'forwards'}), 1400);
+}
+</script>
+</body>
+</html>
